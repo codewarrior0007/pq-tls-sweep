@@ -1,0 +1,3 @@
+# Never commit real scan inputs or results: they contain host names and addresses
+targets.txt
+*.csv
