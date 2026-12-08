@@ -1,5 +1,17 @@
 # pq-tls-sweep
 
+Three small, independent bash checks for post-quantum readiness:
+
+| script | checks |
+|---|---|
+| `pq_sweep.sh` | whether TLS servers negotiate the hybrid key exchange X25519MLKEM768 |
+| `chain_check.sh` | key type, signature algorithm and expiry of every certificate in a server's TLS chain |
+| `ssh_check.sh` | an SSH server's host key types and key-exchange algorithms |
+
+They are separate on purpose: TLS key exchange, certificate chains and SSH use
+different keys and different protocols, so one result says nothing about the
+others.
+
 A small bash script that checks whether TLS servers will negotiate the
 post-quantum hybrid key exchange **X25519MLKEM768**, and what key type their
 leaf certificate uses.
@@ -58,12 +70,52 @@ openssl s_client -connect example.com:443 -servername example.com \
 
 Look for `Negotiated TLS1.3 group: X25519MLKEM768`.
 
+## chain_check.sh: certificate chains
+
+```bash
+./chain_check.sh example.com:443
+```
+
+Prints one row per certificate the server sends (depth 0 is the leaf):
+
+```
+depth | public_key | signature | not_after
+```
+
+Look for `prime256v1` (P-256), `ED25519`/`ED448`, and RSA keys under 3072 bits.
+The CA and intermediate certificates (depth 1 and up) matter as much as the
+leaf. The script shows what the server sends; it does not validate the chain or
+read your client trust store, and a root is often not sent at all.
+
+## ssh_check.sh: SSH host keys and key exchange
+
+```bash
+./ssh_check.sh example.com:22
+```
+
+Prints the host key types and sizes, the key-exchange algorithms the server
+offers, the one negotiated, and two summary lines:
+
+- `host_key_flags`: `EDDSA`, `ECDSA_P256`, `RSA_LT_3072`, or `-`
+- `pq_hybrid_kex_offered`: `yes` if a hybrid such as `mlkem768x25519-sha256` or
+  `sntrup761x25519-sha512` is offered, `no`, or `unknown` if the offer could
+  not be captured
+
+It is a read-only probe: no login is attempted and `known_hosts` is untouched.
+It needs the OpenSSH client tools. The key-exchange parsing reads `ssh -vv`
+debug output, whose wording can vary between OpenSSH versions, so confirm it on a
+host you know before relying on the results. Manual equivalents:
+
+```bash
+ssh -Q kex | grep -iE 'mlkem|sntrup'                     # what YOUR client supports
+ssh-keyscan -t rsa,ecdsa,ed25519 host | ssh-keygen -lf -  # a server's host keys
+sudo sshd -T | grep -iE '^(kexalgorithms|hostkeyalgorithms)'  # on the server itself
+```
+
 ## Limits
 
-- Tests TLS key exchange only. It does not test signatures or certificate chains
-  beyond reporting the leaf key type.
-- SSH is separate: its hybrids have different names (for example
-  `mlkem768x25519-sha256`). Check with `ssh -Q kex`.
+- `pq_sweep.sh` tests TLS key exchange only. Certificates are covered by
+  `chain_check.sh` and SSH by `ssh_check.sh`.
 - A `NO` can also come from a middlebox, load balancer, or older TLS library in
   front of the service.
 
